@@ -1,0 +1,11 @@
+node_modules
+dist
+exports
+.git
+.DS_Store
+.env
+.env.*
+scripts
+docs
+skills
+README.md

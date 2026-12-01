@@ -1,0 +1,33 @@
+{
+  "name": "@ateve/mcp-server",
+  "version": "0.3.1",
+  "description": "Ateve Simple Web Search MCP Server (stdio + Streamable HTTP).",
+  "type": "module",
+  "bin": {
+    "ateve-mcp-server": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "skills"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "http": "node dist/index.js --http",
+    "demo:stdio": "node scripts/demo-stdio.mjs",
+    "demo:http": "node scripts/demo-http.mjs",
+    "test": "npm run build && node --test scripts/regression.test.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "express": "^4.22.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.5.0"
+  },
+  "license": "Apache-2.0",
+  "private": true
+}
