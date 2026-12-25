@@ -1,6 +1,7 @@
 import { AteveApiError, delay, throwIfCancelled } from "./errorHandler.js";
 import { resolveApiEndpoint } from "./searchClient.js";
 import { redact } from "./redact.js";
+import { MCP_USER_AGENT } from "./types.js";
 
 export type MediaKind = "image" | "video";
 
@@ -140,6 +141,7 @@ export async function callMediaApi(call: MediaCall): Promise<MediaResponse> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${call.apiKey}`,
+      "user-agent": MCP_USER_AGENT,
       ...(call.requestId ? { "x-request-id": call.requestId } : {}) },
     body: JSON.stringify({ query: call.query, max_results: call.maxResults }),
     redirect: "error",

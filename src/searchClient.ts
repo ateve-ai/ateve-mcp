@@ -12,6 +12,7 @@ import { AteveApiError, delay, throwIfCancelled } from "./errorHandler.js";
 import {
   AteveSearchResponse,
   AteveSearchResult,
+  MCP_USER_AGENT,
   parseSearchResponse,
 } from "./types.js";
 
@@ -132,6 +133,7 @@ export async function callSearchApi(call: SearchCall): Promise<AteveSearchRespon
       headers: {
         "content-type": "application/json",
         authorization: `Bearer ${call.apiKey}`,
+        "user-agent": MCP_USER_AGENT,
       },
       body: JSON.stringify({
         query: call.query,

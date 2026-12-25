@@ -1,5 +1,6 @@
 import { AteveApiError, throwIfCancelled } from "./errorHandler.js";
 import { resolveSearchEndpoint } from "./searchClient.js";
+import { MCP_USER_AGENT } from "./types.js";
 
 export type ProductPath = "/v1/fetch" | "/v1/systemone" | "/v1/models";
 
@@ -12,6 +13,7 @@ export async function callProductApi(path: ProductPath, apiKey: string,
   const response = await fetch(url.href, {
     method: path === "/v1/models" ? "GET" : "POST",
     headers: { authorization: `Bearer ${apiKey}`, accept: "application/json",
+      "user-agent": MCP_USER_AGENT,
       ...(body ? { "content-type": "application/json" } : {}) },
     ...(body ? { body: JSON.stringify(body) } : {}),
     redirect: "error",

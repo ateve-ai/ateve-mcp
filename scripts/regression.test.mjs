@@ -40,7 +40,7 @@ test('media tools use the public image/video contract and preserve separate resu
   try {
     await withClient(async client => {
       const { tools } = await client.listTools();
-      for (const name of ['ateve_images_search', 'ateve_videos_search']) {
+      for (const name of ['ateve_image_search', 'ateve_video_search']) {
         const tool = tools.find(item => item.name === name);
         assert.ok(tool);
         assert.deepEqual(tool.inputSchema.required, ['query']);
@@ -53,8 +53,8 @@ test('media tools use the public image/video contract and preserve separate resu
           assert.equal(bad.isError, true);
         }
       }
-      const image = await client.callTool({ name: 'ateve_images_search', arguments: { query: ' lighthouse ' } });
-      const video = await client.callTool({ name: 'ateve_videos_search', arguments: { query: 'lighthouse', max_results: 2 } });
+      const image = await client.callTool({ name: 'ateve_image_search', arguments: { query: ' lighthouse ' } });
+      const video = await client.callTool({ name: 'ateve_video_search', arguments: { query: 'lighthouse', max_results: 2 } });
       assert.equal(image.isError, undefined);
       assert.equal(video.isError, undefined);
       assert.equal(image.content[0]._meta.searchTime, 7);
@@ -112,10 +112,10 @@ test('HTTP transport advertises and serves image and video tools', async t => {
   const listed = await rpc(server, { method: 'tools/list' });
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.result.tools.map(tool => tool.name),
-    ['ateve_web_search', 'ateve_images_search', 'ateve_videos_search', 'fetch', 'jev']);
+    ['ateve_web_search', 'ateve_image_search', 'ateve_video_search', 'ateve_fetch', 'ateve_jev']);
   for (const [name, field] of [
-    ['ateve_images_search', 'Image URL'],
-    ['ateve_videos_search', 'Watch URL'],
+    ['ateve_image_search', 'Image URL'],
+    ['ateve_video_search', 'Watch URL'],
   ]) {
     const response = await rpc(server, { toolName: name, args: { query: 'lighthouse' } });
     assert.equal(response.status, 200);
@@ -126,7 +126,7 @@ test('HTTP transport advertises and serves image and video tools', async t => {
     assert.equal(response.body.result.structuredContent.results.length, 1);
     assert.ok(!response.text.includes(FAKE_KEY));
   }
-  const missing = await rpc(server, { auth: null, toolName: 'ateve_images_search' });
+  const missing = await rpc(server, { auth: null, toolName: 'ateve_image_search' });
   assert.ok(missing.status === 401 || missing.body.result?.isError);
 });
 
@@ -158,7 +158,7 @@ test('hybrid OAuth advertises protected resource and rejects missing or malforme
   assert.equal(invalid.status, 401);
   const apiKey = await rpc(server, { auth: 'Bearer sk_fixture', method: 'tools/list' });
   assert.deepEqual(apiKey.body.result.tools.map(tool => tool.name),
-    ['ateve_web_search', 'ateve_images_search', 'ateve_videos_search', 'fetch', 'jev']);
+    ['ateve_web_search', 'ateve_image_search', 'ateve_video_search', 'ateve_fetch', 'ateve_jev']);
 });
 
 test('hybrid OAuth resolves each request and exposes only Search tools', async t => {
@@ -197,9 +197,9 @@ test('hybrid OAuth resolves each request and exposes only Search tools', async t
   const listed = await rpc(server, { auth: 'Bearer at_fixture', method: 'tools/list' });
   assert.equal(listed.status, 200);
   assert.deepEqual(listed.body.result.tools.map(tool => tool.name),
-    ['ateve_web_search', 'ateve_images_search', 'ateve_videos_search']);
+    ['ateve_web_search', 'ateve_image_search', 'ateve_video_search']);
   const image = await rpc(server, { auth: 'Bearer at_fixture',
-    toolName: 'ateve_images_search', args: { query: 'lighthouse', max_results: 1 } });
+    toolName: 'ateve_image_search', args: { query: 'lighthouse', max_results: 1 } });
   assert.equal(image.status, 200);
   assert.equal(image.body.result.structuredContent.results.length, 1);
   assert.equal(image.body.result.structuredContent.request_id, 'mock-request');
@@ -251,17 +251,17 @@ test('OAuth product scopes expose Fetch and Jev only after explicit expanded con
   });
   const old = await rpc(server, { auth: 'Bearer at_search', method: 'tools/list' });
   assert.deepEqual(old.body.result.tools.map(tool => tool.name),
-    ['ateve_web_search', 'ateve_images_search', 'ateve_videos_search']);
+    ['ateve_web_search', 'ateve_image_search', 'ateve_video_search']);
   const full = await rpc(server, { auth: 'Bearer at_full', method: 'tools/list' });
   assert.deepEqual(full.body.result.tools.map(tool => tool.name),
-    ['ateve_web_search', 'ateve_images_search', 'ateve_videos_search', 'fetch', 'jev']);
-  const fetched = await rpc(server, { auth: 'Bearer at_full', toolName: 'fetch',
+    ['ateve_web_search', 'ateve_image_search', 'ateve_video_search', 'ateve_fetch', 'ateve_jev']);
+  const fetched = await rpc(server, { auth: 'Bearer at_full', toolName: 'ateve_fetch',
     args: { url: 'https://example.com' } });
   assert.deepEqual(fetched.body.result.structuredContent, { title: 'Example', content: '# Example' });
-  const judged = await rpc(server, { auth: 'Bearer at_full', toolName: 'jev',
+  const judged = await rpc(server, { auth: 'Bearer at_full', toolName: 'ateve_jev',
     args: { state: 'ready', questions: { q: { type: 'noul' } } } });
   assert.equal(judged.body.result.structuredContent.id, 'jev-test');
-  const forbidden = await rpc(server, { auth: 'Bearer at_search', toolName: 'fetch',
+  const forbidden = await rpc(server, { auth: 'Bearer at_search', toolName: 'ateve_fetch',
     args: { url: 'https://example.com' } });
   assert.ok(forbidden.body.error || forbidden.body.result?.isError);
   assert.ok(!fetched.text.includes('sk_fixture'));
@@ -383,7 +383,7 @@ test('stdio schema, defaults and output whitelist use the MCP protocol', async (
     await withClient(async client => {
       const listed = await client.listTools();
       assert.deepEqual(listed.tools.map(x => x.name),
-        ['ateve_web_search', 'ateve_images_search', 'ateve_videos_search', 'fetch', 'jev']);
+        ['ateve_web_search', 'ateve_image_search', 'ateve_video_search', 'ateve_fetch', 'ateve_jev']);
       const result = await client.callTool({ name: 'ateve_web_search', arguments: { query: ' demo ' } });
       assert.equal(result.isError, undefined);
       assert.equal(requests[0].max_results, 10);
@@ -442,19 +442,19 @@ test('Fetch and Jev tools use fixed routes, preserve safe errors and never expos
   };
   try {
     await withClient(async client => {
-      const invalid = await client.callTool({ name: 'fetch', arguments: { url: 'file:///etc/passwd' } });
+      const invalid = await client.callTool({ name: 'ateve_fetch', arguments: { url: 'file:///etc/passwd' } });
       assert.equal(invalid.isError, true);
       assert.equal(requests.length, 0);
-      const fetched = await client.callTool({ name: 'fetch', arguments: { url: 'https://example.com/page' } });
+      const fetched = await client.callTool({ name: 'ateve_fetch', arguments: { url: 'https://example.com/page' } });
       assert.equal(fetched.isError, undefined);
       assert.deepEqual(JSON.parse(fetched.content[0].text), { title: 'Login', content: 'Sign in [REDACTED]' });
       assert.deepEqual(fetched.structuredContent, { title: 'Login', content: 'Sign in [REDACTED]' });
-      const judgedSuccess = await client.callTool({ name: 'jev', arguments: { state: 'success state',
+      const judgedSuccess = await client.callTool({ name: 'ateve_jev', arguments: { state: 'success state',
         questions: { q: { type: 'noul' } } } });
       assert.equal(judgedSuccess.isError, undefined);
       assert.deepEqual(judgedSuccess.structuredContent, { id: 'jev-request-1',
         model: 'ateve-jev-v1', answers: { q: { noul: 0.8 } }, usage: { input_tokens: 20 } });
-      const judged = await client.callTool({ name: 'jev', arguments: { state: 'demo',
+      const judged = await client.callTool({ name: 'ateve_jev', arguments: { state: 'demo',
         questions: { q: { type: 'noul' } } } });
       assert.equal(judged.isError, true);
       assert.match(judged.content[0].text, /token_budget_exceeded/);

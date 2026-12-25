@@ -34,6 +34,10 @@ export interface SearchToolArgs {
   exclude_domains?: string[];
 }
 
+/** Public MCP server version and unified upstream User-Agent. */
+export const MCP_VERSION = "0.4.0";
+export const MCP_USER_AGENT = `ateve-mcp/${MCP_VERSION}`;
+
 /** Public MCP result-count contract: default 10, accepted range 1–100. */
 export const DEFAULT_MAX_RESULTS = 10;
 export const MAX_RESULTS_LOWER = 1;

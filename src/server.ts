@@ -15,6 +15,7 @@ import {
   MAX_RESULTS_UPPER,
   MAX_DOMAIN_COUNT,
   MAX_QUERY_LENGTH,
+  MCP_VERSION,
   SearchToolArgs,
   SEARCH_TIMEOUT_MS,
 } from "./types.js";
@@ -67,7 +68,7 @@ export function createServer(options: { mode: "stdio" | "http"; apiKey?: string;
   const server = new McpServer({
     name: "Ateve",
     title: "Ateve Search",
-    version: "0.3.1",
+    version: MCP_VERSION,
     description: SERVER_DESCRIPTION,
     websiteUrl: "https://ateve.ai/",
     icons: SERVER_ICONS,
@@ -112,7 +113,7 @@ export function createServer(options: { mode: "stdio" | "http"; apiKey?: string;
         .optional()
         .describe(`Exclude results from these domains. Accepts up to ${MAX_DOMAIN_COUNT} entries.`),
     },
-    { title: "Ateve Web Search", readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+    { title: "Ateve Web Search", readOnlyHint: true, destructiveHint: false, openWorldHint: true, idempotentHint: true },
     async (args: SearchToolArgs, extra?: ServerExtra) => {
       const apiKey = options.mode === "http" ? options.apiKey : extractApiKey("stdio");
       if (!apiKey) {
@@ -155,8 +156,8 @@ export function createServer(options: { mode: "stdio" | "http"; apiKey?: string;
   );
 
   for (const [kind, name, title] of [
-    ["image", "ateve_images_search", "Ateve Images Search"],
-    ["video", "ateve_videos_search", "Ateve Videos Search"],
+    ["image", "ateve_image_search", "Ateve Image Search"],
+    ["video", "ateve_video_search", "Ateve Video Search"],
   ] as const) {
     server.tool(
       name,
@@ -167,7 +168,7 @@ export function createServer(options: { mode: "stdio" | "http"; apiKey?: string;
         max_results: z.number().int().min(1).max(10).default(10)
           .describe("Maximum number of results, 1–10. Defaults to 10."),
       },
-      { title, readOnlyHint: true, openWorldHint: true, idempotentHint: true },
+      { title, readOnlyHint: true, destructiveHint: false, openWorldHint: true, idempotentHint: true },
       async (args: { query: string; max_results?: number }, extra?: ServerExtra) => {
         const apiKey = options.mode === "http" ? options.apiKey : extractApiKey("stdio");
         if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), name);
@@ -201,28 +202,28 @@ export function createServer(options: { mode: "stdio" | "http"; apiKey?: string;
     ? AbortSignal.any([options.signal, extra.signal]) : options.signal ?? extra?.signal;
   const productKey = () => options.mode === "http" ? options.apiKey : extractApiKey("stdio");
 
-  if (!options.oauthScopes || options.oauthScopes.includes("fetch")) server.tool("fetch", "Read the Markdown content and title of one known HTTP(S) URL.", {
+  if (!options.oauthScopes || options.oauthScopes.includes("fetch")) server.tool("ateve_fetch", "Read the Markdown content and title of one known HTTP(S) URL.", {
     url: z.string().min(1).max(8192).refine(value => {
       try {
         const url = new URL(value);
         return ["http:", "https:"].includes(url.protocol) && !!url.hostname && !url.username && !url.password;
       } catch { return false; }
     }, "Expected an HTTP(S) URL with a host and no credentials"),
-  }, { title: "Ateve Fetch", readOnlyHint: true, openWorldHint: true },
+  }, { title: "Ateve Fetch", readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   async ({ url }, extra?: ServerExtra) => {
     const apiKey = productKey();
-    if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), "fetch");
+    if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), "ateve_fetch");
     try {
       const result = await withTimeout(signal => callProductApi("/v1/fetch", apiKey, { url }, signal),
-        25_000, "fetch", productSignal(extra));
+        25_000, "ateve_fetch", productSignal(extra));
       if (typeof result.title !== "string" || typeof result.content !== "string")
         throw new AteveApiError(502, "Ateve Fetch returned an invalid response.", false);
       const safe = { title: redact(result.title, [apiKey]), content: redact(result.content, [apiKey]) };
       return { content: [{ type: "text" as const, text: JSON.stringify(safe) }], structuredContent: safe };
-    } catch (error) { return formatToolError(error, "fetch", apiKey); }
+    } catch (error) { return formatToolError(error, "ateve_fetch", apiKey); }
   });
 
-  if (!options.oauthScopes || options.oauthScopes.includes("decisions")) server.tool("jev", "Evaluate structured choice, score, or noul questions about a shared state.", {
+  if (!options.oauthScopes || options.oauthScopes.includes("decisions")) server.tool("ateve_jev", "Evaluate structured choice, score, or noul questions about a shared state.", {
     model: z.enum(["ateve-jev-v1", "ateve-jev-latest", "jev-latest"]).optional(),
     state: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
     questions: z.record(z.string(), z.object({
@@ -231,13 +232,13 @@ export function createServer(options: { mode: "stdio" | "http"; apiKey?: string;
         z.array(z.unknown()), z.null()]).optional(),
       criteria: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown()), z.null()]).optional(),
     }).strict()).refine(value => Object.keys(value).length >= 1 && Object.keys(value).length <= 32),
-  }, { title: "Ateve Jev", readOnlyHint: true, openWorldHint: false },
+  }, { title: "Ateve Jev", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   async (args, extra?: ServerExtra) => {
     const apiKey = productKey();
-    if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), "jev");
+    if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), "ateve_jev");
     try {
       const result = await withTimeout(signal => callProductApi("/v1/systemone", apiKey, args, signal),
-        70_000, "jev", productSignal(extra));
+        70_000, "ateve_jev", productSignal(extra));
       if (typeof result.model !== "string" || !result.answers || typeof result.answers !== "object"
         || !result.usage || typeof result.usage !== "object")
         throw new AteveApiError(502, "Ateve Jev returned an invalid response.", false);
@@ -246,7 +247,7 @@ export function createServer(options: { mode: "stdio" | "http"; apiKey?: string;
         model: result.model, answers: result.answers, usage: result.usage,
       }), [apiKey]));
       return { content: [{ type: "text" as const, text: JSON.stringify(safe) }], structuredContent: safe };
-    } catch (error) { return formatToolError(error, "jev", apiKey); }
+    } catch (error) { return formatToolError(error, "ateve_jev", apiKey); }
   });
   return server;
 }
