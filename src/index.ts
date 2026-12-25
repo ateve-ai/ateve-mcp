@@ -7,6 +7,17 @@ import { randomUUID } from "node:crypto";
 import { createServer, extractApiKey } from "./server.js";
 import { protectTransport } from "./redact.js";
 import { loadOAuthConfig, OAuthError, resolveCredential } from "./oauth.js";
+import {
+  extractClientIp,
+  extractClientName,
+  extractMcpSource,
+  extractUserAgentClient,
+  hashAnonymousIp,
+  loadAnonymousConfig,
+  logMcpLifecycle,
+  sanitizeClientToken,
+} from "./anonymous.js";
+import { loadValkeyConfig, SharedAnonymousRateLimiter } from "./valkeyRateLimiter.js";
 
 const PORT = Number(process.env.ATEVE_MCP_HTTP_PORT || 3081);
 
@@ -29,6 +40,25 @@ async function runStdio(): Promise<void> {
 
 async function runHttp(): Promise<void> {
   const oauth = loadOAuthConfig();
+  const anonConfig = loadAnonymousConfig();
+  const valkeyConfig = anonConfig ? loadValkeyConfig() : undefined;
+  const anonLimiter = anonConfig ? new SharedAnonymousRateLimiter(anonConfig, { valkeyConfig }) : undefined;
+  const valkeySecrets = valkeyConfig?.password ? [valkeyConfig.password] : [];
+  if (anonConfig && anonLimiter) {
+    process.stdout.write(`${JSON.stringify({
+      event_time: new Date().toISOString(),
+      service: "mcp",
+      event: "mcp.rate_limiter_init",
+      rate_limit_backend: anonLimiter.configuredBackend,
+      ...(valkeyConfig ? {
+        valkey_host: valkeyConfig.host,
+        valkey_port: valkeyConfig.port,
+        valkey_tls: valkeyConfig.tls,
+        valkey_db: valkeyConfig.db,
+        timeout_ms: valkeyConfig.timeoutMs,
+      } : {}),
+    })}\n`);
+  }
   const app = express();
   app.disable("x-powered-by");
   const active = new Set<() => Promise<void>>();
@@ -44,18 +74,34 @@ async function runHttp(): Promise<void> {
   }
   // Resolve access tokens before MCP parsing. Ateve API keys keep their existing path.
   app.use("/mcp", async (req, res, next) => {
-    if (!oauth) {
-      res.locals.apiKey = extractApiKey("http", { requestInfo: { headers: req.headers } });
-      next();
-      return;
-    }
     const requestId = randomUUID();
     const controller = new AbortController();
     res.locals.requestId = requestId;
     res.locals.controller = controller;
+    res.locals.clientName = extractClientName(req.headers as Record<string, unknown>, req.query?.client);
+    res.locals.mcpSource = extractMcpSource(req.headers as Record<string, unknown>, req.query?.client);
+    res.locals.uaClient = extractUserAgentClient(req.headers as Record<string, unknown>);
+    res.locals.clientIpHash = hashAnonymousIp(extractClientIp(req));
     res.set("X-Request-Id", requestId).set("Cache-Control", "no-store");
     res.once("close", () => controller.abort());
     req.once("aborted", () => controller.abort());
+    if (!oauth) {
+      const apiKey = extractApiKey("http", { requestInfo: { headers: req.headers } });
+      if (!apiKey && anonConfig && anonLimiter) {
+        const clientIp = extractClientIp(req);
+        res.locals.anonymous = true;
+        res.locals.authMode = "anonymous";
+        res.locals.apiKey = anonConfig.freeTierApiKey;
+        res.locals.secrets = [anonConfig.freeTierApiKey, ...valkeySecrets];
+        res.locals.anonIpHash = hashAnonymousIp(clientIp);
+        res.locals.checkAnonymousLimit = () => anonLimiter.checkAndConsume(clientIp, undefined, requestId);
+      } else {
+        res.locals.apiKey = apiKey;
+        res.locals.authMode = "api_key";
+      }
+      next();
+      return;
+    }
     const reject = (status: number, code: string, message: string, retryAfter?: string) => {
       if (res.destroyed || res.writableEnded) return;
       if (status === 401 || code === "insufficient_scope") {
@@ -76,6 +122,17 @@ async function runHttp(): Promise<void> {
     }
     const bearer = /^Bearer +([A-Za-z0-9._~+/-]+=*)$/i.exec(req.headers.authorization ?? "");
     if (!req.headers.authorization) {
+      if (anonConfig && anonLimiter) {
+        const clientIp = extractClientIp(req);
+        res.locals.anonymous = true;
+        res.locals.authMode = "anonymous";
+        res.locals.apiKey = anonConfig.freeTierApiKey;
+        res.locals.secrets = [anonConfig.freeTierApiKey, ...valkeySecrets];
+        res.locals.anonIpHash = hashAnonymousIp(clientIp);
+        res.locals.checkAnonymousLimit = () => anonLimiter.checkAndConsume(clientIp, undefined, requestId);
+        next();
+        return;
+      }
       reject(401, "missing_token", "Bearer credential required.");
       return;
     }
@@ -85,6 +142,7 @@ async function runHttp(): Promise<void> {
     }
     if (bearer[1].startsWith("sk_")) {
       res.locals.apiKey = bearer[1];
+      res.locals.authMode = "api_key";
       next();
       return;
     }
@@ -96,7 +154,10 @@ async function runHttp(): Promise<void> {
       const credential = await resolveCredential(oauth, bearer[1], requestId, controller.signal);
       if (controller.signal.aborted || res.destroyed) return;
       res.locals.apiKey = credential.search_api_key;
+      res.locals.authMode = "oauth";
       res.locals.oauthScopes = credential.scopes;
+      res.locals.teamId = credential.team_id;
+      res.locals.userId = credential.user_id;
       res.locals.secrets = [bearer[1], credential.search_api_key, oauth.serviceToken];
       next();
     } catch (error) {
@@ -107,8 +168,41 @@ async function runHttp(): Promise<void> {
   });
   app.post("/mcp", express.json(), async (req, res) => {
     const controller: AbortController = res.locals.controller ?? new AbortController();
-    const server = createServer({ mode: "http", apiKey: res.locals.apiKey, signal: controller.signal,
-      oauthScopes: res.locals.oauthScopes });
+    if (req.body && typeof req.body === "object" && (req.body.method === "initialize" || req.body.method === "tools/list")) {
+      const info = req.body.method === "initialize" ? req.body.params?.clientInfo : undefined;
+      const lifecycleClientName = sanitizeClientToken(info?.name)?.toLowerCase() ?? res.locals.clientName ?? "unknown";
+      const lifecycleClientVersion = sanitizeClientToken(info?.version);
+      logMcpLifecycle({
+        authMode: res.locals.authMode ?? "api_key",
+        mcpMethod: req.body.method,
+        clientName: lifecycleClientName,
+        mcpSource: res.locals.mcpSource,
+        uaClient: res.locals.uaClient,
+        clientVersion: lifecycleClientVersion,
+        anonIpHash: res.locals.anonIpHash,
+        clientIpHash: res.locals.clientIpHash,
+        teamId: res.locals.teamId,
+        userId: res.locals.userId,
+        requestId: res.locals.requestId,
+      });
+    }
+    const server = createServer({
+      mode: "http",
+      apiKey: res.locals.apiKey,
+      signal: controller.signal,
+      oauthScopes: res.locals.oauthScopes,
+      anonymous: Boolean(res.locals.anonymous),
+      authMode: res.locals.authMode,
+      clientName: res.locals.clientName,
+      mcpSource: res.locals.mcpSource,
+      uaClient: res.locals.uaClient,
+      anonIpHash: res.locals.anonIpHash,
+      clientIpHash: res.locals.clientIpHash,
+      teamId: res.locals.teamId,
+      userId: res.locals.userId,
+      requestId: res.locals.requestId,
+      checkAnonymousLimit: res.locals.checkAnonymousLimit,
+    });
     const transport = new StreamableHTTPServerTransport({
       sessionIdGenerator: undefined,
       enableJsonResponse: true,
@@ -165,6 +259,7 @@ async function runHttp(): Promise<void> {
     stopping = true;
     listener.close();
     await Promise.allSettled([...active].map(close => close()));
+    await anonLimiter?.close().catch(() => {});
     listener.closeAllConnections();
   };
   process.once("SIGINT", shutdown);

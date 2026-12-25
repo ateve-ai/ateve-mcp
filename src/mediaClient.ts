@@ -1,3 +1,4 @@
+import { extractUpstreamAttribution, MCP_USER_AGENT, type UpstreamAttribution } from "./anonymous.js";
 import { AteveApiError, delay, throwIfCancelled } from "./errorHandler.js";
 import { resolveApiEndpoint } from "./searchClient.js";
 import { redact } from "./redact.js";
@@ -36,6 +37,7 @@ export interface MediaCall {
   signal?: AbortSignal;
   requestId?: string;
   onRequestId?: (id: string) => void;
+  onAttribution?: (attr: UpstreamAttribution) => void;
 }
 
 const STRING_FIELDS = {
@@ -140,6 +142,7 @@ export async function callMediaApi(call: MediaCall): Promise<MediaResponse> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${call.apiKey}`,
+      "user-agent": MCP_USER_AGENT,
       ...(call.requestId ? { "x-request-id": call.requestId } : {}) },
     body: JSON.stringify({ query: call.query, max_results: call.maxResults }),
     redirect: "error",
@@ -150,6 +153,7 @@ export async function callMediaApi(call: MediaCall): Promise<MediaResponse> {
     if (typeof id === "string" && /^[A-Za-z0-9._:-]{1,256}$/.test(id)) call.onRequestId?.(id);
   };
   recordRequestId(res.headers.get("x-request-id"));
+  call.onAttribution?.(extractUpstreamAttribution(res.headers));
   if (!res.ok) {
     let message = `Ateve Search API returned ${res.status}`;
     try {
