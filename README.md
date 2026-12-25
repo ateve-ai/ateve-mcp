@@ -42,6 +42,17 @@ Both modes use `https://api.ateve.ai` by default. `.env.example` shows the local
 | `ateve_fetch` | Read a page title and Markdown content from a known URL. |
 | `ateve_jev` | Evaluate structured choice, score, or yes/no questions. |
 
+In keyless anonymous HTTP mode, only `ateve_web_search` and `ateve_fetch` are exposed.
+
+### Breaking changes in 0.4.0
+
+Tool names were aligned under the `ateve_` prefix. If your client allowlists, prompts, or scripts reference the 0.3.x tool names, update them as follows:
+
+- `ateve_images_search` -> `ateve_image_search`
+- `ateve_videos_search` -> `ateve_video_search`
+- `fetch` -> `ateve_fetch`
+- `jev` -> `ateve_jev`
+
 Run `npm test` for the regression suite. It uses local fixtures and mock responses and requires no Ateve credentials.
 
 ## License
