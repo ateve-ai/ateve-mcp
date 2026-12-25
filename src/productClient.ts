@@ -1,13 +1,12 @@
-import { extractUpstreamAttribution, MCP_USER_AGENT, type UpstreamAttribution } from "./anonymous.js";
 import { AteveApiError, throwIfCancelled } from "./errorHandler.js";
 import { resolveSearchEndpoint } from "./searchClient.js";
+import { MCP_USER_AGENT } from "./types.js";
 
 export type ProductPath = "/v1/fetch" | "/v1/systemone" | "/v1/models";
 
 /** Reuse the Search client's origin guard; callers cannot supply an endpoint. */
 export async function callProductApi(path: ProductPath, apiKey: string,
-  body?: Record<string, unknown>, signal?: AbortSignal,
-  onAttribution?: (attr: UpstreamAttribution) => void): Promise<Record<string, unknown>> {
+  body?: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
   throwIfCancelled(signal);
   const url = new URL(resolveSearchEndpoint(process.env.ATEVE_API_BASE_URL));
   url.pathname = path;
@@ -24,7 +23,6 @@ export async function callProductApi(path: ProductPath, apiKey: string,
   try { payload = await response.json(); }
   catch { throw new AteveApiError(502, "Ateve API returned invalid JSON.", false); }
   throwIfCancelled(signal);
-  onAttribution?.(extractUpstreamAttribution(response.headers));
   if (!response.ok) {
     const envelope = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
     const raw = envelope.error && typeof envelope.error === "object"

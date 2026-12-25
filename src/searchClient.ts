@@ -8,11 +8,11 @@
  * 真实接线：POST /v1/search；响应字段与边界见 types.ts，错误语义见 errorHandler.ts。
  */
 
-import { extractUpstreamAttribution, MCP_USER_AGENT, type UpstreamAttribution } from "./anonymous.js";
 import { AteveApiError, delay, throwIfCancelled } from "./errorHandler.js";
 import {
   AteveSearchResponse,
   AteveSearchResult,
+  MCP_USER_AGENT,
   parseSearchResponse,
 } from "./types.js";
 
@@ -74,7 +74,6 @@ export interface SearchCall {
   excludeDomains?: string[];
   apiKey: string;
   signal?: AbortSignal;
-  onAttribution?: (attr: UpstreamAttribution) => void;
 }
 
 /** Explicitly configured HTTP origins within the Kubernetes service network. */
@@ -152,10 +151,6 @@ export async function callSearchApi(call: SearchCall): Promise<AteveSearchRespon
       redirect: "error",
       signal: call.signal,
     });
-
-    if (res.headers) {
-      call.onAttribution?.(extractUpstreamAttribution(res.headers));
-    }
 
     if (!res.ok) {
       // Preserve only the documented API error envelope fields. Do not echo arbitrary

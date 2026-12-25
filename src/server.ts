@@ -2,13 +2,6 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import {
-  logMcpToolCall,
-  type McpAuthMode,
-  type RateLimitBackend,
-  type RateLimitResult,
-  type UpstreamAttribution,
-} from "./anonymous.js";
 import { AteveApiError, formatToolError, retryWithBackoff, withTimeout } from "./errorHandler.js";
 import { EMPTY_RESULTS_TEXT, formatResults } from "./format.js";
 import { callMediaApi, MediaKind, structuredMediaResponse } from "./mediaClient.js";
@@ -22,6 +15,7 @@ import {
   MAX_RESULTS_UPPER,
   MAX_DOMAIN_COUNT,
   MAX_QUERY_LENGTH,
+  MCP_VERSION,
   SearchToolArgs,
   SEARCH_TIMEOUT_MS,
 } from "./types.js";
@@ -69,61 +63,12 @@ export function extractApiKey(mode: "stdio" | "http", extra?: ServerExtra): stri
   return undefined;
 }
 
-export interface CreateServerOptions {
-  mode: "stdio" | "http";
-  apiKey?: string;
-  signal?: AbortSignal;
-  oauthScopes?: readonly string[];
-  anonymous?: boolean;
-  authMode?: McpAuthMode;
-  clientName?: string;
-  mcpSource?: string;
-  uaClient?: string;
-  anonIpHash?: string;
-  clientIpHash?: string;
-  teamId?: string;
-  userId?: string;
-  requestId?: string;
-  checkAnonymousLimit?: () => RateLimitResult | Promise<RateLimitResult>;
-}
-
-export function createServer(options: CreateServerOptions = { mode: "stdio" }): McpServer {
-  const authMode: McpAuthMode = options.authMode ?? (options.anonymous ? "anonymous" : options.mode === "stdio" ? "stdio" : options.oauthScopes ? "oauth" : "api_key");
-  const clientName = options.clientName ?? "unknown";
-  const recordToolCall = (
-    toolName: string,
-    requestStatus: "success" | "failed" | "rate_limited",
-    rateLimitType: "qps" | "daily_quota" | null = null,
-    signupPromptReturned = false,
-    upstreamAttr?: UpstreamAttribution,
-    rateLimitBackend: RateLimitBackend | null = null,
-  ) => {
-    // Never write JSON logs to stdout in stdio mode (stdout carries JSON-RPC frames).
-    if (options.mode !== "http") return;
-    logMcpToolCall({
-      authMode,
-      clientName,
-      mcpSource: options.mcpSource,
-      uaClient: options.uaClient,
-      anonIpHash: options.anonIpHash,
-      clientIpHash: options.clientIpHash,
-      teamId: options.teamId,
-      userId: options.userId,
-      teamHash: upstreamAttr?.teamHash,
-      developerHash: upstreamAttr?.developerHash,
-      toolName,
-      requestStatus,
-      rateLimitType,
-      rateLimitBackend,
-      signupPromptReturned,
-      requestId: options.requestId,
-    });
-  };
-
+export function createServer(options: { mode: "stdio" | "http"; apiKey?: string; signal?: AbortSignal;
+  oauthScopes?: readonly string[] } = { mode: "stdio" }): McpServer {
   const server = new McpServer({
     name: "Ateve",
     title: "Ateve Search",
-    version: "0.4.0",
+    version: MCP_VERSION,
     description: SERVER_DESCRIPTION,
     websiteUrl: "https://ateve.ai/",
     icons: SERVER_ICONS,
@@ -170,27 +115,13 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
     },
     { title: "Ateve Web Search", readOnlyHint: true, destructiveHint: false, openWorldHint: true, idempotentHint: true },
     async (args: SearchToolArgs, extra?: ServerExtra) => {
-      let rateLimitBackend: RateLimitBackend | null = null;
-      if (options.anonymous && options.checkAnonymousLimit) {
-        const limit = await options.checkAnonymousLimit();
-        rateLimitBackend = limit.backend ?? null;
-        if (!limit.allowed) {
-          recordToolCall(TOOL_NAME, "rate_limited", limit.limitType ?? null, true, undefined, rateLimitBackend);
-          return {
-            isError: true,
-            content: [{ type: "text" as const, text: limit.message ?? "Rate limit exceeded." }],
-          };
-        }
-      }
       const apiKey = options.mode === "http" ? options.apiKey : extractApiKey("stdio");
       if (!apiKey) {
-        recordToolCall(TOOL_NAME, "failed", null, false, undefined, rateLimitBackend);
         return formatToolError(new AteveApiError(401, "Missing API key."), TOOL_NAME);
       }
 
       const maxResults = args.max_results ?? DEFAULT_MAX_RESULTS;
 
-      let upstreamAttr: UpstreamAttribution | undefined;
       try {
         const response = await withTimeout(
           (signal) =>
@@ -204,7 +135,6 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
                 excludeDomains: args.exclude_domains,
                 apiKey,
                 signal,
-                onAttribution: (attr) => { upstreamAttr = attr; },
               }),
               2, 1000, signal,
             ),
@@ -218,16 +148,14 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
         if (typeof response.searchTime === "number") {
           content._meta = { searchTime: response.searchTime };
         }
-        recordToolCall(TOOL_NAME, "success", null, false, upstreamAttr, rateLimitBackend);
         return { content: [content] as Array<{ type: "text"; text: string }> };
       } catch (error) {
-        recordToolCall(TOOL_NAME, "failed", null, false, upstreamAttr, rateLimitBackend);
         return formatToolError(error, TOOL_NAME, apiKey);
       }
     },
   );
 
-  if (!options.anonymous) for (const [kind, name, title] of [
+  for (const [kind, name, title] of [
     ["image", "ateve_image_search", "Ateve Image Search"],
     ["video", "ateve_video_search", "Ateve Video Search"],
   ] as const) {
@@ -243,17 +171,12 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
       { title, readOnlyHint: true, destructiveHint: false, openWorldHint: true, idempotentHint: true },
       async (args: { query: string; max_results?: number }, extra?: ServerExtra) => {
         const apiKey = options.mode === "http" ? options.apiKey : extractApiKey("stdio");
-        if (!apiKey) {
-          recordToolCall(name, "failed");
-          return formatToolError(new AteveApiError(401, "Missing API key."), name);
-        }
-        let upstreamAttr: UpstreamAttribution | undefined;
+        if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), name);
         try {
           const response = await withTimeout(
             signal => retryWithBackoff(
               () => callMediaApi({ kind: kind as MediaKind, query: args.query,
-                maxResults: args.max_results ?? 10, apiKey, signal,
-                onAttribution: (attr) => { upstreamAttr = attr; } }),
+                maxResults: args.max_results ?? 10, apiKey, signal }),
               2, 1000, signal,
             ),
             SEARCH_TIMEOUT_MS,
@@ -265,11 +188,9 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
           const content: Record<string, unknown> = { type: "text", text };
           content._meta = { requestId: redact(response.requestId, [apiKey]),
             ...(typeof response.searchTime === "number" ? { searchTime: response.searchTime } : {}) };
-          recordToolCall(name, "success", null, false, upstreamAttr);
           return { content: [content] as Array<{ type: "text"; text: string }>,
             structuredContent: structuredMediaResponse(response, apiKey) };
         } catch (error) {
-          recordToolCall(name, "failed", null, false, upstreamAttr);
           return formatToolError(error, name, apiKey);
         }
       },
@@ -281,7 +202,7 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
     ? AbortSignal.any([options.signal, extra.signal]) : options.signal ?? extra?.signal;
   const productKey = () => options.mode === "http" ? options.apiKey : extractApiKey("stdio");
 
-  if (options.anonymous || !options.oauthScopes || options.oauthScopes.includes("fetch")) server.tool("ateve_fetch", "Read the Markdown content and title of one known HTTP(S) URL.", {
+  if (!options.oauthScopes || options.oauthScopes.includes("fetch")) server.tool("ateve_fetch", "Read the Markdown content and title of one known HTTP(S) URL.", {
     url: z.string().min(1).max(8192).refine(value => {
       try {
         const url = new URL(value);
@@ -290,39 +211,19 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
     }, "Expected an HTTP(S) URL with a host and no credentials"),
   }, { title: "Ateve Fetch", readOnlyHint: true, destructiveHint: false, openWorldHint: true },
   async ({ url }, extra?: ServerExtra) => {
-    let rateLimitBackend: RateLimitBackend | null = null;
-    if (options.anonymous && options.checkAnonymousLimit) {
-      const limit = await options.checkAnonymousLimit();
-      rateLimitBackend = limit.backend ?? null;
-      if (!limit.allowed) {
-        recordToolCall("ateve_fetch", "rate_limited", limit.limitType ?? null, true, undefined, rateLimitBackend);
-        return {
-          isError: true,
-          content: [{ type: "text" as const, text: limit.message ?? "Rate limit exceeded." }],
-        };
-      }
-    }
     const apiKey = productKey();
-    if (!apiKey) {
-      recordToolCall("ateve_fetch", "failed", null, false, undefined, rateLimitBackend);
-      return formatToolError(new AteveApiError(401, "Missing API key."), "ateve_fetch");
-    }
-    let upstreamAttr: UpstreamAttribution | undefined;
+    if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), "ateve_fetch");
     try {
-      const result = await withTimeout(signal => callProductApi("/v1/fetch", apiKey, { url }, signal, (attr) => { upstreamAttr = attr; }),
+      const result = await withTimeout(signal => callProductApi("/v1/fetch", apiKey, { url }, signal),
         25_000, "ateve_fetch", productSignal(extra));
       if (typeof result.title !== "string" || typeof result.content !== "string")
         throw new AteveApiError(502, "Ateve Fetch returned an invalid response.", false);
       const safe = { title: redact(result.title, [apiKey]), content: redact(result.content, [apiKey]) };
-      recordToolCall("ateve_fetch", "success", null, false, upstreamAttr, rateLimitBackend);
       return { content: [{ type: "text" as const, text: JSON.stringify(safe) }], structuredContent: safe };
-    } catch (error) {
-      recordToolCall("ateve_fetch", "failed", null, false, upstreamAttr, rateLimitBackend);
-      return formatToolError(error, "ateve_fetch", apiKey);
-    }
+    } catch (error) { return formatToolError(error, "ateve_fetch", apiKey); }
   });
 
-  if (!options.anonymous && (!options.oauthScopes || options.oauthScopes.includes("decisions"))) server.tool("ateve_jev", "Evaluate structured choice, score, or noul questions about a shared state.", {
+  if (!options.oauthScopes || options.oauthScopes.includes("decisions")) server.tool("ateve_jev", "Evaluate structured choice, score, or noul questions about a shared state.", {
     model: z.enum(["ateve-jev-v1", "ateve-jev-latest", "jev-latest"]).optional(),
     state: z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]),
     questions: z.record(z.string(), z.object({
@@ -334,13 +235,9 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
   }, { title: "Ateve Jev", readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   async (args, extra?: ServerExtra) => {
     const apiKey = productKey();
-    if (!apiKey) {
-      recordToolCall("ateve_jev", "failed");
-      return formatToolError(new AteveApiError(401, "Missing API key."), "ateve_jev");
-    }
-    let upstreamAttr: UpstreamAttribution | undefined;
+    if (!apiKey) return formatToolError(new AteveApiError(401, "Missing API key."), "ateve_jev");
     try {
-      const result = await withTimeout(signal => callProductApi("/v1/systemone", apiKey, args, signal, (attr) => { upstreamAttr = attr; }),
+      const result = await withTimeout(signal => callProductApi("/v1/systemone", apiKey, args, signal),
         70_000, "ateve_jev", productSignal(extra));
       if (typeof result.model !== "string" || !result.answers || typeof result.answers !== "object"
         || !result.usage || typeof result.usage !== "object")
@@ -349,12 +246,8 @@ export function createServer(options: CreateServerOptions = { mode: "stdio" }): 
         ...(typeof result.id === "string" ? { id: result.id } : {}),
         model: result.model, answers: result.answers, usage: result.usage,
       }), [apiKey]));
-      recordToolCall("ateve_jev", "success", null, false, upstreamAttr);
       return { content: [{ type: "text" as const, text: JSON.stringify(safe) }], structuredContent: safe };
-    } catch (error) {
-      recordToolCall("ateve_jev", "failed", null, false, upstreamAttr);
-      return formatToolError(error, "ateve_jev", apiKey);
-    }
+    } catch (error) { return formatToolError(error, "ateve_jev", apiKey); }
   });
   return server;
 }

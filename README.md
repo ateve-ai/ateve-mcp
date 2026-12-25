@@ -4,7 +4,7 @@ Use Ateve from an MCP client to search the web, images, and videos, fetch page c
 
 ## Connect to the hosted server
 
-Use `https://mcp.ateve.ai/mcp` with a client that supports Streamable HTTP. Create an API key in the [Ateve Dashboard](https://ateve.ai/) and set `Authorization: Bearer YOUR_ATEVE_API_KEY` in your client. See the [MCP documentation](https://docs.ateve.ai/get-started/mcp) for client-specific setup and OAuth support.
+Use `https://mcp.ateve.ai/mcp` with a client that supports Streamable HTTP. The hosted endpoint supports keyless trial access (subject to usage limits). For higher limits and full tool access, get a free API key at [app.ateve.ai/mcp-keys](https://app.ateve.ai/mcp-keys) and set `Authorization: Bearer YOUR_ATEVE_API_KEY` in your client. See the [MCP documentation](https://docs.ateve.ai/get-started/mcp) for client-specific setup and OAuth support.
 
 ## Run from source
 
@@ -30,7 +30,7 @@ docker build -t ateve-mcp .
 docker run --rm -p 127.0.0.1:3081:3081 ateve-mcp
 ```
 
-Both modes use `https://api.ateve.ai` by default. `.env.example` shows the local configuration options, including optional keyless anonymous HTTP access (`ATEVE_MCP_ANON_*`, `ATEVE_MCP_FREE_TIER_API_KEY`, `ATEVE_MCP_SIGNUP_URL`) and optional shared Redis/Valkey rate limiting (`ATEVE_MCP_VALKEY_*`, which automatically falls back to in-memory rate limiting when unconfigured or unavailable). To load a local `.env` file yourself, run `node --env-file=.env dist/index.js`, with `--http` appended if needed.
+Both modes use `https://api.ateve.ai` by default. `.env.example` shows the local configuration options. To load a local `.env` file yourself, run `node --env-file=.env dist/index.js`, with `--http` appended if needed.
 
 ## Tools
 
@@ -41,8 +41,6 @@ Both modes use `https://api.ateve.ai` by default. `.env.example` shows the local
 | `ateve_video_search` | Find videos and their watch pages. |
 | `ateve_fetch` | Read a page title and Markdown content from a known URL. |
 | `ateve_jev` | Evaluate structured choice, score, or yes/no questions. |
-
-In keyless anonymous HTTP mode, only `ateve_web_search` and `ateve_fetch` are exposed.
 
 ### Breaking changes in 0.4.0
 

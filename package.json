@@ -16,12 +16,11 @@
     "http": "node dist/index.js --http",
     "demo:stdio": "node scripts/demo-stdio.mjs",
     "demo:http": "node scripts/demo-http.mjs",
-    "test": "npm run build && node --test scripts/regression.test.mjs scripts/anonymous.test.mjs"
+    "test": "npm run build && node --test scripts/regression.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^4.22.3",
-    "ioredis": "^6.2.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
